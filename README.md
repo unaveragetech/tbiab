@@ -77,6 +77,28 @@ Why bother with two stages instead of one model? A few concrete reasons that cam
 None of this makes Allby magic — it makes a specific set of trade-offs, on purpose, and we've been finding (and
 fixing) the real bugs that come with trade-offs like these. That's the next section.
 
+For the full routing pipeline end to end — the dozen "situations" a question can be classified into, the three
+independent safety nets that keep the reasoning core's thinking from running away or stalling, and the effort
+dial that trades speed for self-verification and deeper decomposition — see [`docs/ROUTING.md`](docs/ROUTING.md).
+For how the writer model was actually trained, including the pre-training run, the 61 tuning rounds that mostly
+didn't work and why, and the distillation idea we abandoned in favor of something simpler, see
+[`docs/TRAINING.md`](docs/TRAINING.md).
+
+---
+
+## Numbers, not just claims
+
+We built our own benchmark harness (open source:
+[`unaveragetech/benchmark-atlas`](https://github.com/unaveragetech/benchmark-atlas)) because generic leaderboards
+don't expose per-phase timing or separate "the reasoning was wrong" from "the reasoning was right but got
+mangled on the way to text." On our 500-question internal set, accuracy moved from 3% (the writer alone, no
+grounding) through 27% (early relay + first copy-tuning) to **499/500 (99.8%)** once routing, the coarse-to-fine
+draft projection, and the automatic faithful-mode fallback were all working together. Against a similarly-sized
+public reference model on a 150-question slice, the result was a **148/150 tie on accuracy, at roughly half the
+speed** — a real, currently-unresolved cost, not something we're glossing over. Full tables, the prompt-strategy
+ablation, and the copy-fidelity numbers behind the "auto" fallback are in
+[`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
 ---
 
 ## What we've actually found, building this
@@ -109,6 +131,19 @@ thing that doesn't show up in a single-model benchmark table. A few highlights (
   step down in bit-depth was benchmarked against the same fixed question set, and the point past which further
   compression needs a smaller, more redundant base model (not just "the same model, fewer bits") is identified
   from that data, not assumed.
+- **An identity question that couldn't be fixed by just telling the model not to answer it.** Asked directly who
+  made it, the reasoning core would sometimes name the wrong company, or — worse — give a misleading answer when
+  asked point-blank whether it was some other specific model. Fixed by never asking the reasoning core at all for
+  these questions: identity questions are pattern-matched and answered from a fixed, pre-written response
+  instead, consistent by construction and three orders of magnitude faster.
+- **A GPU utilization bug caught by watching the GPU, not the benchmark.** Some requests took ten times longer
+  than expected, GPU idle, CPU maxed — the inference engine's own automatic "how many layers fit in VRAM"
+  estimate was simply wrong for this architecture at longer context windows, offloading most layers back to CPU
+  for no real memory reason. Fixed by disabling that specific heuristic; confirmed full GPU utilization and a
+  10x+ latency recovery.
+
+Full detail, including a creative-writing name-collapse bug and a tool-routing bug caught in the very first
+packaged-build smoke test, in [`docs/DISCOVERIES.md`](docs/DISCOVERIES.md).
 
 We're publishing this kind of detail because it's a more honest signal of how a system like this actually
 behaves than a leaderboard score — and because the next person building a reasoning-core/writer split
